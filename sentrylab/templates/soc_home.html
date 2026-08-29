@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% block title %}Console — SentryLab{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div class="eyebrow">Security operations</div>
+  <h1>Console</h1>
+  <p class="lede">Current state of the detection pipeline. Alerts are rule output; incidents are
+  alerts correlated by acting entity, which is what keeps one intrusion in one case file.</p>
+</div>
+
+<div class="grid c4">
+  <div class="stat"><div class="k">Audit entries</div><div class="v">{{ summary.events }}</div></div>
+  <div class="stat"><div class="k">Alerts</div><div class="v">{{ summary.alerts }}</div></div>
+  <div class="stat"><div class="k">Open incidents</div><div class="v {{ 'warn' if summary.open_incidents else '' }}">{{ summary.open_incidents }}</div></div>
+  <div class="stat"><div class="k">Critical open</div><div class="v {{ 'alarm' if summary.critical else '' }}">{{ summary.critical }}</div></div>
+</div>
+
+<h2>Open incidents</h2>
+{% if open_incidents %}
+<div class="panel tight"><div class="scroll-x">
+<table>
+  <thead><tr><th>Case</th><th>Severity</th><th>Title</th><th>Entity</th><th>Alerts</th><th>Opened</th></tr></thead>
+  <tbody>
+  {% for i in open_incidents %}
+  <tr>
+    <td class="num"><a href="{{ url_for('soc_incident', incident_id=i['id']) }}">IR-{{ '%04d' % i['id'] }}</a></td>
+    <td><span class="badge sev-{{ i['severity'] }}">{{ i['severity'] }}</span></td>
+    <td>{{ i['title'] }}</td>
+    <td class="code">{{ i['correlation_key'] }}</td>
+    <td class="num">{{ i['alert_count'] }}</td>
+    <td class="num">{{ i['opened_at'][11:19] }}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div></div>
+{% else %}
+<div class="empty"><strong>No open incidents</strong>
+Sign in as <span class="mono">jdoe</span> and request <span class="mono">/admin</span>, or
+<a href="{{ url_for('soc_simulator') }}">run a scenario</a> to generate activity.</div>
+{% endif %}
+
+<h2>Latest alerts</h2>
+{% if recent_alerts %}
+<div class="panel tight"><div class="scroll-x">
+<table>
+  <thead><tr><th>Time</th><th>Rule</th><th>Severity</th><th>Finding</th><th>Case</th></tr></thead>
+  <tbody>
+  {% for a in recent_alerts %}
+  <tr>
+    <td class="num">{{ a['ts'][11:19] }}</td>
+    <td class="code nw">{{ a['rule_id'] }}</td>
+    <td><span class="badge sev-{{ a['severity'] }}">{{ a['severity'] }}</span></td>
+    <td class="dim">{{ a['summary'] }}</td>
+    <td class="num nw">{% if a['incident_id'] %}<a href="{{ url_for('soc_incident', incident_id=a['incident_id']) }}">IR-{{ '%04d' % a['incident_id'] }}</a>{% else %}—{% endif %}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div></div>
+{% else %}
+<div class="empty"><strong>Nothing has fired yet</strong>The rules are loaded and waiting on traffic.</div>
+{% endif %}
+
+<h2>Evidence chain head</h2>
+<div class="panel">
+  <p class="dim tiny" style="margin:0 0 8px;max-width:82ch">Every audit entry commits to the one before
+  it. This digest covers the entire log; publishing it somewhere the application cannot reach would make
+  even an attacker with database access unable to rewrite history undetectably.</p>
+  <div class="mono tiny" style="overflow-wrap:anywhere;color:var(--brass)">{{ head }}</div>
+</div>
+{% endblock %}

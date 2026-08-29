@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}Scenarios — SentryLab{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div class="eyebrow">Security operations</div>
+  <h1>Scenarios</h1>
+  <p class="lede">Each scenario writes the telemetry an attack would leave behind into the same
+  audit log the live application uses. Nothing is exploited — these are the records, and the
+  detection rules, correlation and reporting then run over them unmodified.</p>
+</div>
+
+<div class="attest">
+  <div class="verdict">Labelling</div>
+  <p>Generated entries are stamped <span class="mono">simulated</span> and stay labelled through
+  alerts, incidents, and the provenance section of every report. Exercise data can never be
+  mistaken for a record of real user activity.</p>
+</div>
+
+<div class="grid c2">
+  {% for key, s in scenarios.items() %}
+  <div class="scenario">
+    <h3>{{ s.name }}</h3>
+    <p>{{ s.blurb }}</p>
+    <div class="rules">{% for r in s.expects %}<span>{{ r }}</span>{% endfor %}</div>
+    <form method="post">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="scenario" value="{{ key }}">
+      <button class="btn sm" type="submit">Run scenario</button>
+    </form>
+  </div>
+  {% endfor %}
+</div>
+
+<h2>Doing it for real instead</h2>
+<div class="panel">
+  <p class="dim" style="margin:0;max-width:82ch">The live path works too, and produces identical
+  records. Sign in as <span class="mono">jdoe</span>, request
+  <span class="mono">/admin</span>, <span class="mono">/admin/users</span> and
+  <span class="mono">/admin/settings</span>, and PRIV-001 then PRIV-002 will fire on your own
+  traffic. Failing the sign-in five times raises AUTH-001 and locks the account.</p>
+</div>
+{% endblock %}

@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in — SentryLab</title>
+<link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}" type="image/svg+xml">
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<div class="gate">
+  <div class="gate-card">
+    <div class="brand">
+      <div class="brand-mark">SENTRY<span>LAB</span></div>
+      <div class="brand-sub">Detection &amp; forensics</div>
+    </div>
+
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% for category, message in messages %}
+        <div class="flash {{ category }}">{{ message }}</div>
+      {% endfor %}
+    {% endwith %}
+
+    <form class="gate-form" method="post">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <div class="field">
+        <label for="username">Username</label>
+        <input id="username" name="username" type="text" value="{{ username }}" autocomplete="username" autofocus required>
+      </div>
+      <div class="field">
+        <label for="password">Password</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" required>
+      </div>
+      <button class="btn" type="submit" style="width:100%">Sign in</button>
+    </form>
+
+    <div class="gate-note">
+      Lab accounts — <code>admin / Admin#Lab2024</code> and <code>jdoe / Analyst#Lab2024</code>.
+      Every attempt, successful or not, is written to the audit log. Five consecutive
+      failures lock the account for five minutes.
+    </div>
+  </div>
+</div>
+</body>
+</html>

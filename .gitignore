@@ -1,0 +1,78 @@
+TEAMMATE_INSTALL_AND_RUN_GUIDE.md
+INSTALL_AND_RUN.md
+PROJECT_CONTEXT_GUIDE.md
+SentryLab-Incident-Response-Report.md
+SentryLab-Project-Incident-Response-and-Forensic-Investigation-Report.md
+sentrylab.zip
+
+# Python virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+# Python bytecode and caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.pyre/
+.hypothesis/
+
+# Test and coverage output
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+test-results/
+
+# Python build and packaging output
+build/
+dist/
+*.egg-info/
+.eggs/
+pip-wheel-metadata/
+
+# Flask and SQLite runtime data
+instance/
+*.db
+*.db-journal
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+
+# Local environment variables and secrets
+.env
+.env.*
+!.env.example
+!.env.sample
+
+# Local backups, logs, and generated incident exports
+backups/
+*.log
+IR-*.md
+IR-*.json
+
+# Editor and operating-system metadata
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# Local Codex/agent workspace metadata
+.agents/
+.codex/
+
+# Demo data/config intentionally committed for this project
+!.env
+!.env.*
+!**/instance/
+!*.db
+!*.sqlite
+!*.sqlite3

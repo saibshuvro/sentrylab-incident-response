@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block title %}Audit log — SentryLab{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div class="eyebrow">Security operations</div>
+  <h1>Audit log</h1>
+  <p class="lede">{{ total }} entries, newest first. The spine on the left is the hash chain:
+  each entry's digest covers the entry before it, so the line is continuous only while every
+  digest still recomputes. A severed node marks an entry whose stored fields no longer match
+  their digest.</p>
+</div>
+
+<form class="toolbar" method="get">
+  <div class="field"><label for="f-actor">Actor</label>
+    <select id="f-actor" name="actor"><option value="">any</option>
+      {% for a in actors %}<option value="{{ a }}" {{ 'selected' if selected.actor == a }}>{{ a }}</option>{% endfor %}
+    </select></div>
+  <div class="field"><label for="f-type">Event</label>
+    <select id="f-type" name="event_type"><option value="">any</option>
+      {% for t in event_types %}<option value="{{ t }}" {{ 'selected' if selected.event_type == t }}>{{ t }}</option>{% endfor %}
+    </select></div>
+  <div class="field"><label for="f-out">Outcome</label>
+    <select id="f-out" name="outcome"><option value="">any</option>
+      {% for o in ['success','failure','blocked','info'] %}<option value="{{ o }}" {{ 'selected' if selected.outcome == o }}>{{ o }}</option>{% endfor %}
+    </select></div>
+  <div class="field"><label for="f-src">Source</label>
+    <select id="f-src" name="source"><option value="">any</option>
+      {% for s in ['live','simulated'] %}<option value="{{ s }}" {{ 'selected' if selected.source == s }}>{{ s }}</option>{% endfor %}
+    </select></div>
+  <div class="field" style="min-width:200px"><label for="f-q">Path, address or detail</label>
+    <input id="f-q" type="text" name="q" value="{{ selected.q }}" placeholder="/admin"></div>
+  <button class="btn" type="submit">Filter</button>
+  <a class="btn ghost" href="{{ url_for('soc_logs') }}">Clear</a>
+</form>
+
+<div class="chain-legend">
+  <span class="key"><span class="dot"></span> digest verifies</span>
+  <span class="key"><span class="dot severed"></span> digest fails — entry altered after write</span>
+  <span class="key faint">chain reads upward, oldest at the bottom</span>
+</div>
+
+<div class="chain">
+  <div class="chain-head">
+    <div>Seq</div><div>Time</div><div>Actor</div><div>Origin</div>
+    <div>Event</div><div>Outcome</div><div>Request</div><div>Digest</div>
+  </div>
+  {% for r in rows %}
+  <div class="chain-row {{ '' if chain[r['seq']] else 'broken' }}">
+    <div class="link">{{ r['seq'] }}</div>
+    <div class="mono">{{ r['ts'][11:19] }}</div>
+    <div class="mono">{{ r['actor'] }}{% if r['source'] == 'simulated' %} <span class="badge tag-sim">sim</span>{% endif %}</div>
+    <div class="mono faint">{{ r['src_ip'] or '—' }}</div>
+    <div class="mono">{{ r['event_type'] }}</div>
+    <div><span class="badge out-{{ r['outcome'] }}">{{ r['outcome'] }}</span></div>
+    <div class="mono faint">{{ r['method'] or '' }} {{ r['path'] or '—' }}</div>
+    <div class="mono faint digest" title="{{ r['entry_hash'] }}">{{ r['entry_hash'][:10] }}…</div>
+  </div>
+  {% else %}
+  <div class="empty"><strong>No entries match</strong>Loosen the filters, or generate activity from the scenarios page.</div>
+  {% endfor %}
+</div>
+{% endblock %}

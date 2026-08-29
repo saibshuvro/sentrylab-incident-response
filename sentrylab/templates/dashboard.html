@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}Dashboard — SentryLab{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div class="eyebrow">Application</div>
+  <h1>Welcome back, {{ current_user['display_name'].split(' (')[0] }}</h1>
+  <p class="lede">This is the ordinary side of the product. Nothing here is privileged.
+  {% if current_user['role'] != 'admin' %}
+    Anything under <span class="mono">/admin</span> requires the administrator role — try it and
+    watch what the refusal produces.
+  {% else %}
+    You hold the administrator role, so the admin area and the security console are both open to you.
+  {% endif %}
+  </p>
+</div>
+
+<h2>Your recent activity</h2>
+<div class="panel tight">
+  {% if recent %}
+  <div class="scroll-x">
+  <table>
+    <thead><tr><th>Seq</th><th>Time</th><th>Event</th><th>Outcome</th><th>Request</th></tr></thead>
+    <tbody>
+      {% for r in recent %}
+      <tr>
+        <td class="num">{{ r['seq'] }}</td>
+        <td class="num">{{ r['ts'][11:19] }}</td>
+        <td class="code">{{ r['event_type'] }}</td>
+        <td><span class="badge out-{{ r['outcome'] }}">{{ r['outcome'] }}</span></td>
+        <td class="code">{{ r['path'] or '—' }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}
+  <div class="empty"><strong>Nothing recorded yet</strong>Your activity will appear here as you use the app.</div>
+  {% endif %}
+</div>
+{% endblock %}

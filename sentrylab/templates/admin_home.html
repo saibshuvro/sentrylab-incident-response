@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}Admin overview — SentryLab{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div class="eyebrow">Administration</div>
+  <h1>Administrator overview</h1>
+  <p class="lede">Reaching this page required the <span class="mono">admin</span> role. The successful
+  authorization was logged the same way a refusal would be — the audit trail records what was
+  allowed, not only what was stopped.</p>
+</div>
+
+<div class="grid c4">
+  <div class="stat"><div class="k">Audit entries</div><div class="v">{{ summary.events }}</div></div>
+  <div class="stat"><div class="k">Alerts raised</div><div class="v">{{ summary.alerts }}</div></div>
+  <div class="stat"><div class="k">Open incidents</div><div class="v {{ 'warn' if summary.open_incidents else '' }}">{{ summary.open_incidents }}</div></div>
+  <div class="stat"><div class="k">Critical</div><div class="v {{ 'alarm' if summary.critical else '' }}">{{ summary.critical }}</div></div>
+</div>
+
+<h2>Where to go next</h2>
+<div class="grid c3">
+  <div class="panel"><h3>Security console</h3><p class="dim tiny">Live alert and incident state.</p>
+    <a class="btn sm" href="{{ url_for('soc_home') }}">Open console</a></div>
+  <div class="panel"><h3>Scenarios</h3><p class="dim tiny">Generate attack telemetry and watch the rules fire.</p>
+    <a class="btn sm" href="{{ url_for('soc_simulator') }}">Run a scenario</a></div>
+  <div class="panel"><h3>Evidence integrity</h3><p class="dim tiny">Verify the audit chain from genesis to head.</p>
+    <a class="btn sm" href="{{ url_for('soc_integrity') }}">Verify chain</a></div>
+</div>
+{% endblock %}

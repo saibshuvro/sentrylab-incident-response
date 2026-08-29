@@ -1,0 +1,6 @@
+[project]
+name = "sentrylab"
+version = "1.0.1"
+description = "Local detection and forensics lab"
+requires-python = ">=3.10"
+dependencies = ["Flask>=3.0,<4.0"]

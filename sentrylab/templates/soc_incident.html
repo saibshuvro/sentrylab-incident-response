@@ -1,0 +1,149 @@
+{% extends "base.html" %}
+{% block title %}{{ report.report_id }} — SentryLab{% endblock %}
+{% block content %}
+
+{% set inc = report.incident %}
+
+<div class="page-head">
+  <div class="eyebrow">Incident report · {{ report.report_id }}</div>
+  <h1>{{ inc.title }}</h1>
+  <div class="actions" style="margin-top:10px">
+    <span class="badge sev-{{ inc.severity }}">{{ inc.severity }}</span>
+    <span class="badge st-{{ inc.status }}">{{ inc.status }}</span>
+    <span class="faint tiny">{{ inc.category }}</span>
+  </div>
+</div>
+
+<div class="report-meta">
+  <div class="m"><div class="k">Opened</div><div class="v">{{ inc.opened_at[:19].replace('T',' ') }}</div></div>
+  <div class="m"><div class="k">Last activity</div><div class="v">{{ inc.updated_at[:19].replace('T',' ') }}</div></div>
+  <div class="m"><div class="k">Activity span</div><div class="v">{{ inc.activity_span }}</div></div>
+  <div class="m"><div class="k">Detections</div><div class="v">{{ report.detections|length }}</div></div>
+  <div class="m"><div class="k">Entity</div><div class="v">{{ inc.correlation_key }}</div></div>
+</div>
+
+<div class="actions" style="margin:18px 0 4px">
+  <form method="post" action="{{ url_for('soc_incident_status', incident_id=inc.id) }}" class="actions">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="status" value="contained">
+    <button class="btn ghost sm" type="submit">Mark contained</button>
+  </form>
+  <form method="post" action="{{ url_for('soc_incident_status', incident_id=inc.id) }}" class="actions">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="status" value="closed">
+    <button class="btn ghost sm" type="submit">Close case</button>
+  </form>
+  <a class="btn sm" href="{{ url_for('soc_report_markdown', incident_id=inc.id) }}">Export Markdown</a>
+  <a class="btn ghost sm" href="{{ url_for('soc_report_json', incident_id=inc.id) }}">Export JSON</a>
+</div>
+
+<h2>Evidence integrity</h2>
+<div class="attest {{ '' if report.integrity.intact else 'failed' }}">
+  <div class="verdict">
+    {{ 'Verified' if report.integrity.intact else 'Failed — chain breaks at entry #' ~ report.integrity.broken_at }}
+  </div>
+  <p>{{ report.integrity.detail }}
+  {% if not report.integrity.intact %}
+    <strong>Records at or after this point cannot be relied upon in this report.</strong>
+  {% endif %}</p>
+  <div class="digest-line">Head: {{ report.integrity.head }}</div>
+</div>
+
+<h2>Summary</h2>
+<div class="narrative"><p>{{ report.summary }}</p></div>
+
+<h2>Impact</h2>
+<div class="panel">
+  <div class="narrative" style="font-size:15.5px"><p style="margin-bottom:12px">{{ report.impact.statement }}</p></div>
+  <dl class="kv">
+    <dt>Verdict</dt><dd>{{ report.impact.verdict }}</dd>
+    <dt>Successful sign-ins</dt><dd>{{ report.impact.successful_auth }}</dd>
+    <dt>Refused requests</dt><dd>{{ report.impact.refused_requests }}</dd>
+    <dt>Privileged routes served</dt><dd>{{ report.impact.privileged_access }}</dd>
+  </dl>
+</div>
+
+<h2>Entity</h2>
+<div class="panel">
+  <dl class="kv">
+    <dt>Accounts</dt><dd>{{ report.actor.accounts|join(', ') or '—' }}</dd>
+    <dt>Roles held</dt><dd>{{ report.actor.roles|join(', ') or '—' }}</dd>
+    <dt>Origins</dt><dd>{{ report.actor.origins|join(', ') or '—' }}</dd>
+    <dt>Sessions</dt><dd>{{ report.actor.sessions|join(', ') or '—' }}</dd>
+    <dt>Clients</dt><dd>{% for ua in report.actor.user_agents %}{{ ua }}<br>{% else %}—{% endfor %}</dd>
+  </dl>
+</div>
+
+<h2>Findings</h2>
+{% for d in report.detections %}
+<div class="finding sev-{{ d.severity }}">
+  <div class="rule">{{ d.rule_id }} · {{ d.rule_name }}
+    <span class="badge sev-{{ d.severity }}" style="margin-left:6px">{{ d.severity }}</span></div>
+  <div class="body">{{ d.summary }}</div>
+  <div class="cites">
+    {{ d.ts[11:19] }} · cites
+    {% for s in d.evidence[:12] %}#{{ s }}{{ ', ' if not loop.last }}{% endfor %}
+    {% if d.evidence|length > 12 %} and {{ d.evidence|length - 12 }} more{% endif %}
+    {% if d.mitre %} · {% for t in d.mitre %}{{ t.id }}{{ ', ' if not loop.last }}{% endfor %}{% endif %}
+  </div>
+</div>
+{% endfor %}
+
+<h2>Timeline</h2>
+<p class="dim tiny" style="margin:0 0 10px;max-width:82ch">
+  Every record by this entity across the incident window, including activity no rule fired on.
+  Highlighted rows carrying <span class="cited-mark">▸</span> are cited as evidence by a finding
+  above; the rest is context, which is often where the useful detail lives.</p>
+<div class="panel tight"><div class="scroll-x">
+<table>
+  <thead><tr><th>Seq</th><th>Time</th><th>Actor</th><th>Origin</th><th>Event</th><th>Outcome</th><th>Request</th><th>Detail</th></tr></thead>
+  <tbody>
+  {% for e in report.timeline %}
+  <tr class="{{ 'cited-row' if e.cited }}">
+    <td class="num">{% if e.cited %}<span class="cited-mark">▸</span> {% endif %}{{ e.seq }}</td>
+    <td class="num">{{ e.ts[11:19] }}</td>
+    <td class="code">{{ e.actor }}{% if e.source == 'simulated' %} <span class="badge tag-sim">sim</span>{% endif %}</td>
+    <td class="code faint">{{ e.src_ip or '—' }}</td>
+    <td class="code">{{ e.event_type }}</td>
+    <td><span class="badge out-{{ e.outcome }}">{{ e.outcome }}</span></td>
+    <td class="code faint">{{ e.method or '' }} {{ e.path or '—' }}</td>
+    <td class="code faint tiny" style="max-width:280px">
+      {% for k, v in e.details.items() %}{{ k }}={{ v }}{{ ' · ' if not loop.last }}{% endfor %}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div></div>
+
+{% if report.mitre %}
+<h2>Techniques observed</h2>
+<div>{% for t in report.mitre %}<span class="technique"><b>{{ t.id }}</b> {{ t.name }}</span>{% endfor %}</div>
+{% endif %}
+
+<h2>Recommended actions</h2>
+<ul class="checklist">
+  {% for a in report.recommended_actions %}
+  <li><span class="src">{{ a.rule_id }}</span>{{ a.action }}</li>
+  {% endfor %}
+</ul>
+
+<h2>Analyst notes</h2>
+<form method="post" action="{{ url_for('soc_incident_notes', incident_id=inc.id) }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <div class="field">
+    <label for="notes">Findings, decisions, and anything the next person needs</label>
+    <textarea id="notes" name="notes" placeholder="What you checked, what you ruled out, what you decided and why.">{{ inc.analyst_notes }}</textarea>
+  </div>
+  <button class="btn sm" type="submit">Save notes</button>
+</form>
+
+<h2>Provenance</h2>
+<div class="panel">
+  <p class="dim" style="margin:0;max-width:82ch">
+    {{ report.provenance.cited_entries }} of {{ report.provenance.total_entries }} timeline entries are
+    cited directly by a finding. {{ report.provenance.note }}
+    Each entry carries a SHA-256 digest committing to the entry before it, so this report can be
+    independently checked against the log rather than taken on trust.</p>
+  <p class="faint tiny" style="margin:12px 0 0">Report generated {{ report.generated_at }}</p>
+</div>
+{% endblock %}

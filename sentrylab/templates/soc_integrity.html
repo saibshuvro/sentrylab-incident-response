@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}Evidence integrity — SentryLab{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div class="eyebrow">Security operations</div>
+  <h1>Evidence integrity</h1>
+  <p class="lede">Verification recomputes every digest from genesis forward. Because each entry
+  commits to its predecessor, a single altered field invalidates everything after it — and the
+  check reports the exact sequence number where the recomputation first diverges.</p>
+</div>
+
+<div class="attest {{ '' if result.intact else 'failed' }}">
+  <div class="verdict">{{ 'Verified' if result.intact else 'Failed at entry #' ~ result.broken_at }}</div>
+  <p>{{ result.detail }}</p>
+  <div class="digest-line">Head: {{ result.head }}</div>
+</div>
+
+<div class="actions" style="margin-bottom:22px">
+  <form method="post"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="action" value="verify">
+    <button class="btn" type="submit">Verify chain now</button></form>
+  <span class="faint tiny">{{ total }} entries in scope</span>
+</div>
+
+<h2>Demonstrate tamper detection</h2>
+<div class="panel">
+  <p class="dim" style="max-width:82ch">This writes directly to a stored row and deliberately does
+  not refresh its digest — exactly what an attacker with database access would do to hide their
+  tracks. Run it, then verify again and watch the chain sever at that sequence number, both here
+  and on the audit log's spine.</p>
+  <form method="post" class="toolbar" style="margin-top:14px">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="action" value="tamper">
+    <div class="field"><label for="seq">Entry to alter</label>
+      <select id="seq" name="seq">
+        {% for s in sample %}<option value="{{ s['seq'] }}">#{{ s['seq'] }} — {{ s['event_type'] }} ({{ s['actor'] }})</option>{% endfor %}
+      </select></div>
+    <button class="btn danger" type="submit">Alter this entry</button>
+  </form>
+  <p class="faint tiny" style="margin-top:12px;max-width:82ch">Detection, not prevention. The chain
+  proves the record changed and says where; it cannot stop the write. Preventing it needs
+  append-only storage or an external notary holding the head digest — which is why the head is
+  exposed here rather than buried.</p>
+</div>
+{% endblock %}

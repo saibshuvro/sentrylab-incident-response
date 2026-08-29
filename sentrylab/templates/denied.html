@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}Refused — SentryLab{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div class="eyebrow" style="color:var(--sev-critical)">403 — Refused</div>
+  <h1>{{ message or 'You do not have access to this area' }}</h1>
+  <p class="lede">This route requires the <span class="mono">{{ required_role }}</span> role.
+  Your account holds <span class="mono">{{ current_user['role'] if current_user else 'none' }}</span>.
+  The request was refused before any data was read.</p>
+</div>
+
+{% if entry_seq %}
+<div class="attest failed">
+  <div class="verdict">Recorded</div>
+  <p>The refusal was written to the audit log as entry <strong>#{{ entry_seq }}</strong>, together with
+  your account, session reference, source address, client string, and the exact path requested.
+  It is now sealed into the evidence chain and cannot be edited without the integrity check
+  reporting a break at this sequence number.</p>
+  <div class="digest-line">{{ entry_hash }}</div>
+</div>
+{% endif %}
+
+<p class="dim">If you reached this by accident, <a href="{{ url_for('dashboard') }}">return to the dashboard</a>.</p>
+{% endblock %}

@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}Not found — SentryLab{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div class="eyebrow">404 — No such route</div>
+  <h1>Nothing lives at that address</h1>
+  <p class="lede"><span class="mono">{{ path }}</span> does not exist. If the path matched a pattern
+  that scanners commonly walk, the request was logged as reconnaissance regardless of the 404.</p>
+</div>
+<p class="dim"><a href="{{ url_for('dashboard') }}">Back to the dashboard</a></p>
+{% endblock %}

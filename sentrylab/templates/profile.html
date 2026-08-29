@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Your sessions — SentryLab{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div class="eyebrow">Application</div>
+  <h1>Your sessions</h1>
+  <p class="lede">Sessions are held server-side. The cookie carries a random token; only its
+  SHA-256 is stored, and each session records the address and client it was issued to.
+  A session presenting from somewhere else raises a detection.</p>
+</div>
+
+<div class="panel tight">
+  <div class="scroll-x">
+  <table>
+    <thead><tr><th>Reference</th><th>Opened</th><th>Last seen</th><th>Issued to</th><th>State</th></tr></thead>
+    <tbody>
+      {% for s in sessions %}
+      <tr>
+        <td class="code">{{ s['ref'] }}</td>
+        <td class="num">{{ s['created_at'][:19].replace('T',' ') }}</td>
+        <td class="num">{{ s['last_seen_at'][11:19] }}</td>
+        <td class="code">{{ s['bound_ip'] }}</td>
+        <td><span class="badge {{ 'out-blocked' if s['revoked'] else 'out-success' }}">
+          {{ 'revoked' if s['revoked'] else 'active' }}</span></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
+{% endblock %}

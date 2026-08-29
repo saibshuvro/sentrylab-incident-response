@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}Incidents — SentryLab{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div class="eyebrow">Security operations</div>
+  <h1>Incidents</h1>
+  <p class="lede">Alerts grouped by the entity behind them. A brute-force burst, the sign-in that
+  follows, and the restricted routes that account then reaches for are three rules firing but one
+  story — so they land in one case.</p>
+</div>
+
+<div class="actions" style="margin-bottom:14px">
+  <a class="btn {{ 'ghost' if status }} sm" href="{{ url_for('soc_incidents') }}">All</a>
+  <a class="btn {{ '' if status == 'open' else 'ghost' }} sm" href="{{ url_for('soc_incidents', status='open') }}">Open</a>
+  <a class="btn {{ '' if status == 'contained' else 'ghost' }} sm" href="{{ url_for('soc_incidents', status='contained') }}">Contained</a>
+  <a class="btn {{ '' if status == 'closed' else 'ghost' }} sm" href="{{ url_for('soc_incidents', status='closed') }}">Closed</a>
+</div>
+
+{% if incidents %}
+<div class="panel tight"><div class="scroll-x">
+<table>
+  <thead><tr><th>Case</th><th>Severity</th><th>Status</th><th>Title</th><th>Category</th><th>Entity</th><th>Alerts</th><th>Opened</th></tr></thead>
+  <tbody>
+  {% for i in incidents %}
+  <tr>
+    <td class="num"><a href="{{ url_for('soc_incident', incident_id=i['id']) }}">IR-{{ '%04d' % i['id'] }}</a></td>
+    <td><span class="badge sev-{{ i['severity'] }}">{{ i['severity'] }}</span></td>
+    <td><span class="badge st-{{ i['status'] }}">{{ i['status'] }}</span></td>
+    <td>{{ i['title'] }}</td>
+    <td class="dim tiny">{{ i['category'] }}</td>
+    <td class="code">{{ i['correlation_key'] }}</td>
+    <td class="num">{{ i['alert_count'] }}</td>
+    <td class="num">{{ i['opened_at'][11:19] }}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div></div>
+{% else %}
+<div class="empty"><strong>No incidents</strong>
+<a href="{{ url_for('soc_simulator') }}">Run a scenario</a> to produce some.</div>
+{% endif %}
+{% endblock %}

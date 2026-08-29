@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}Detection settings — SentryLab{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div class="eyebrow">Administration</div>
+  <h1>Detection settings</h1>
+  <p class="lede">{{ rule_count }} rules are loaded. Thresholds are read from a single table in
+  <span class="mono">detect.py</span> so tuning is reviewable in one diff rather than scattered
+  through the rules themselves.</p>
+</div>
+
+<h2>Thresholds</h2>
+<div class="panel">
+  <dl class="kv">
+    {% for key, value in thresholds.items() %}
+    <dt>{{ key.replace('_', ' ') }}</dt><dd>{{ value }}{% if 'window' in key or 'cooldown' in key %} s{% endif %}</dd>
+    {% endfor %}
+  </dl>
+</div>
+
+<h2>Runtime policy</h2>
+<div class="panel">
+  <dl class="kv">
+    <dt>Trust X-Forwarded-For</dt>
+    <dd>{{ 'enabled' if trust_xff else 'disabled' }}</dd>
+    <dt>Revoke on origin change</dt>
+    <dd>{{ 'enabled' if revoke_on_origin else 'disabled' }}</dd>
+  </dl>
+  <p class="dim tiny" style="margin-top:14px;max-width:80ch">
+    Forwarded-header trust exists so different source addresses can be exercised from one machine.
+    It must be disabled anywhere the app is not behind a proxy you control, since otherwise a caller
+    can choose their own apparent origin and defeat every address-based rule here.
+    Turning on revoke-on-origin-change converts SESS-001 from a detection into a control: the session
+    dies the moment it moves.
+  </p>
+</div>
+{% endblock %}

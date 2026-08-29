@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block title %}Alerts — SentryLab{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div class="eyebrow">Security operations</div>
+  <h1>Alerts</h1>
+  <p class="lede">Raw rule output. Each alert names the audit entries it was derived from, so
+  every conclusion can be walked back to the records behind it.</p>
+</div>
+
+{% if alerts %}
+<div class="panel tight"><div class="scroll-x">
+<table>
+  <thead><tr><th>Time</th><th>Rule</th><th>Severity</th><th>Entity</th><th>Finding</th><th>Evidence</th><th>Case</th></tr></thead>
+  <tbody>
+  {% for a in alerts %}
+  <tr>
+    <td class="num">{{ a['ts'][11:19] }}</td>
+    <td class="code nw">{{ a['rule_id'] }}<div class="faint tiny" style="font-family:var(--sans)">{{ a['rule_name'] }}</div></td>
+    <td><span class="badge sev-{{ a['severity'] }}">{{ a['severity'] }}</span></td>
+    <td class="code">{{ a['actor'] or a['src_ip'] or '—' }}</td>
+    <td class="dim" style="max-width:420px">{{ a['summary'] }}</td>
+    <td class="num faint">{% for s in parse(a['evidence'])[:6] %}#{{ s }} {% endfor %}
+      {% if parse(a['evidence'])|length > 6 %}+{{ parse(a['evidence'])|length - 6 }}{% endif %}</td>
+    <td class="num nw">{% if a['incident_id'] %}<a href="{{ url_for('soc_incident', incident_id=a['incident_id']) }}">IR-{{ '%04d' % a['incident_id'] }}</a>{% else %}—{% endif %}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div></div>
+{% else %}
+<div class="empty"><strong>No alerts</strong>Nothing has crossed a threshold yet.</div>
+{% endif %}
+{% endblock %}

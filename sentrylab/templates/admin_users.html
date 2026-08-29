@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}Accounts — SentryLab{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div class="eyebrow">Administration</div>
+  <h1>Accounts</h1>
+  <p class="lede">Two accounts, two roles. Lockout engages after five consecutive failures and
+  clears itself after five minutes, or immediately when unlocked here.</p>
+</div>
+
+<div class="panel tight">
+  <div class="scroll-x">
+  <table>
+    <thead><tr><th>ID</th><th>Username</th><th>Name</th><th>Role</th><th>Failed streak</th><th>Locked until</th><th></th></tr></thead>
+    <tbody>
+      {% for u in users %}
+      <tr>
+        <td class="num">{{ u['id'] }}</td>
+        <td class="code">{{ u['username'] }}</td>
+        <td>{{ u['display_name'] }}</td>
+        <td><span class="badge {{ 'sev-medium' if u['role'] == 'admin' else 'out-info' }}">{{ u['role'] }}</span></td>
+        <td class="num {{ 'faint' if not u['failed_streak'] }}">{{ u['failed_streak'] }}</td>
+        <td class="num">{% if u['locked_until'] and u['locked_until'] > now %}
+            <span style="color:var(--sev-critical)">{{ u['locked_until'][11:19] }}</span>
+          {% else %}<span class="faint">—</span>{% endif %}</td>
+        <td>
+          {% if u['locked_until'] or u['failed_streak'] %}
+          <form method="post" action="{{ url_for('admin_unlock', user_id=u['id']) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <button class="btn ghost sm" type="submit">Unlock</button>
+          </form>
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
+{% endblock %}
