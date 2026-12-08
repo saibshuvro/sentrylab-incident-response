@@ -7,8 +7,8 @@ SentryLab is a local incident-response lab built with Flask and SQLite. It recor
 Use Python 3.10 or later with SQLite JSON functions available through Python’s `sqlite3` module.
 
 ```sh
-git clone https://github.com/saibshuvro/sentry-lab.git
-cd sentry-lab/sentrylab
+git clone https://github.com/saibshuvro/sentrylab-incident-response.git
+cd sentrylab-incident-response/sentrylab
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
