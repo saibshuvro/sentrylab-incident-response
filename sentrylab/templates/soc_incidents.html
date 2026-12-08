@@ -19,7 +19,7 @@
 {% if incidents %}
 <div class="panel tight"><div class="scroll-x">
 <table>
-  <thead><tr><th>Case</th><th>Severity</th><th>Status</th><th>Title</th><th>Category</th><th>Entity</th><th>Alerts</th><th>Opened</th></tr></thead>
+  <thead><tr><th>Case</th><th>Severity</th><th>Status</th><th>Title</th><th>Category</th><th>Entity</th><th>Alerts</th><th>Evidence source</th><th>Opened</th></tr></thead>
   <tbody>
   {% for i in incidents %}
   <tr>
@@ -30,6 +30,7 @@
     <td class="dim tiny">{{ i['category'] }}</td>
     <td class="code">{{ i['correlation_key'] }}</td>
     <td class="num">{{ i['alert_count'] }}</td>
+    <td class="nw"><span class="badge">{{ evidence_sources.get(i['id'])|source_label }}</span></td>
     <td class="num">{{ i['opened_at'][11:19] }}</td>
   </tr>
   {% endfor %}

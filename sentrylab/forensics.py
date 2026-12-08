@@ -6,16 +6,15 @@ whether the record itself can be trusted. Exports to Markdown for a written
 hand-off and JSON for anything downstream.
 
 The design goal is that a reader who was not present can follow every claim
-back to a numbered audit entry, and independently confirm that entry has not
-been edited since it was written.
+back to a numbered audit entry and check it against the audit chain.
 """
 
 import json
 
-from audit import verify_chain
-from db import human_delta, now, query
+from audit import source_label, verify_chain
+from db import human_delta, now, query, shift
 from detect import SEVERITY_ORDER
-from incidents import evidence_seqs, get_incident, incident_alerts
+from incidents import get_incident, incident_alerts
 
 TIMELINE_PADDING = 300  # seconds of context either side of the incident window
 
@@ -73,134 +72,93 @@ REMEDIATION = {
 }
 
 
-def _actor_profile(incident, alerts) -> dict:
-    accounts = {a["actor"] for a in alerts if a["actor"] and a["actor"] != "anonymous"}
-    ips = {a["src_ip"] for a in alerts if a["src_ip"]}
-
-    conditions, params = [], []
-    if accounts:
-        conditions.append(f"actor IN ({','.join('?' * len(accounts))})")
-        params += list(accounts)
-    if ips:
-        conditions.append(f"src_ip IN ({','.join('?' * len(ips))})")
-        params += list(ips)
-    if not conditions:
-        return {"accounts": [], "origins": [], "user_agents": [], "sessions": []}
-
-    rows = query(
-        f"""SELECT DISTINCT user_agent, session_ref, actor_role, actor FROM audit_log
-            WHERE ({' OR '.join(conditions)})""",
-        tuple(params),
-    )
-    # An incident keyed on an origin still needs to name whoever was signed in
-    # from it, otherwise the entity section reads empty while the timeline is
-    # full of a named account.
-    accounts |= {r["actor"] for r in rows if r["actor"] and r["actor"] not in ("anonymous", "system")}
-
+def _actor_profile(account, attributed):
+    accounts = {e["actor"] for e in attributed if e["actor"] not in ("anonymous", "system")}
+    if account:
+        accounts.add(account)
     return {
         "accounts": sorted(accounts),
-        "origins": sorted(ips),
-        "user_agents": sorted({r["user_agent"] for r in rows if r["user_agent"]}),
-        "sessions": sorted({r["session_ref"] for r in rows if r["session_ref"]}),
-        "roles": sorted({r["actor_role"] for r in rows if r["actor_role"]}),
+        "origins": sorted({e["src_ip"] for e in attributed if e["src_ip"]}),
+        "user_agents": sorted({e["user_agent"] for e in attributed if e["user_agent"]}),
+        "sessions": sorted({e["session_ref"] for e in attributed if e["session_ref"]}),
+        "roles": sorted({e["actor_role"] for e in attributed if e["actor_role"]}),
     }
 
 
-def _timeline(incident, alerts, profile):
-    """Evidence entries plus surrounding activity by the same entity."""
-    cited = set(evidence_seqs(incident["id"]))
-
+def _timeline(incident, account, origins, cited):
+    """Keep every available citation and the nearby account or origin context."""
     conditions, params = [], []
-    if profile["accounts"]:
-        conditions.append(f"actor IN ({','.join('?' * len(profile['accounts']))})")
-        params += profile["accounts"]
-    if profile["origins"]:
-        conditions.append(f"src_ip IN ({','.join('?' * len(profile['origins']))})")
-        params += profile["origins"]
+    if account:
+        conditions.append("actor = ?")
+        params.append(account)
+    if origins:
+        conditions.append(f"src_ip IN ({','.join('?' for _ in origins)})")
+        params.extend(origins)
 
-    context = []
+    sql = "SELECT * FROM audit_log WHERE seq IN (SELECT value FROM json_each(?))"
     if conditions:
-        from db import parse_ts, ts_offset  # noqa: F401
-        from datetime import timedelta
+        sql += f" OR (({' OR '.join(conditions)}) AND ts BETWEEN ? AND ?)"
+        params.extend((shift(incident["opened_at"], TIMELINE_PADDING),
+                       shift(incident["updated_at"], -TIMELINE_PADDING)))
+    rows = query(sql + " ORDER BY seq", (json.dumps(sorted(cited)), *params))
 
-        from db import TS_FORMAT, parse_ts as _p
+    # Apply a session reference only within its own source. An unrelated named
+    # account remains context even when it shares an IP address with the subject.
+    sessions = {(r["source"], r["session_ref"]) for r in rows
+                if account and r["actor"] == account and r["session_ref"]}
+    timeline = []
+    for row in rows:
+        entry = dict(row)
+        entry.pop("prev_hash")
+        entry["details"] = json.loads(row["details"] or "{}")
+        entry["cited"] = row["seq"] in cited
+        if account:
+            session = (row["source"], row["session_ref"])
+            entry["attributed"] = row["actor"] == account or (
+                row["actor"] == "anonymous" and session in sessions
+            )
+        else:
+            entry["attributed"] = entry["cited"]
+        timeline.append(entry)
+    return timeline
 
-        low = (_p(incident["opened_at"]) - timedelta(seconds=TIMELINE_PADDING)).strftime(TS_FORMAT)
-        high = (_p(incident["updated_at"]) + timedelta(seconds=TIMELINE_PADDING)).strftime(TS_FORMAT)
-        context = query(
-            f"""SELECT * FROM audit_log
-                WHERE ({' OR '.join(conditions)}) AND ts BETWEEN ? AND ?
-                ORDER BY seq ASC""",
-            tuple(params) + (low, high),
+
+def _assess_impact(entries, account) -> dict:
+    """Summarize access recorded within the case's attribution scope."""
+    successful_auth = sum(e["event_type"] == "auth.login.success" for e in entries)
+    refused = sum(e["outcome"] == "blocked" for e in entries)
+    privileged = sum(
+        e["event_type"] == "access.granted" and (
+            e["path"] == "/admin" or (e["path"] or "").startswith("/admin/")
         )
-
-    by_seq = {r["seq"]: r for r in context}
-    for seq in cited:
-        if seq not in by_seq:
-            row = query("SELECT * FROM audit_log WHERE seq = ?", (seq,), one=True)
-            if row:
-                by_seq[seq] = row
-
-    entries = []
-    for seq in sorted(by_seq):
-        row = by_seq[seq]
-        entries.append(
-            {
-                "seq": seq,
-                "ts": row["ts"],
-                "actor": row["actor"],
-                "actor_role": row["actor_role"],
-                "src_ip": row["src_ip"],
-                "method": row["method"],
-                "path": row["path"],
-                "event_type": row["event_type"],
-                "outcome": row["outcome"],
-                "details": json.loads(row["details"] or "{}"),
-                "source": row["source"],
-                "entry_hash": row["entry_hash"],
-                "cited": seq in cited,
-            }
-        )
-    return entries
-
-
-def _assess_impact(timeline) -> dict:
-    """Did anything the actor attempted actually succeed?"""
-    successful_auth = [e for e in timeline if e["event_type"] == "auth.login.success"]
-    refused = [e for e in timeline if e["outcome"] == "blocked"]
-    privileged = [
-        e for e in timeline
-        if e["event_type"] == "access.granted" and (e["path"] or "").startswith("/admin")
-    ]
+        for e in entries
+    )
 
     if privileged:
         verdict = "confirmed"
-        statement = (
-            f"{len(privileged)} administrative route(s) returned data to this entity. "
-            "Treat as a successful privilege escalation and scope the exposure."
-        )
-    elif successful_auth and refused:
-        verdict = "partial"
-        statement = (
-            "The entity authenticated successfully but every subsequent request for a "
-            "restricted route was refused. Account access was obtained; elevated access was not."
-        )
+        statement = "The log records granted administrative requests in scope. Review whether the access was expected."
     elif successful_auth:
         verdict = "partial"
-        statement = "The entity authenticated successfully. No refused privileged requests were recorded."
+        statement = "The log records successful sign-ins and zero granted administrative requests in scope."
     else:
         verdict = "contained"
-        statement = (
-            f"No successful authentication is recorded and {len(refused)} request(s) were refused. "
-            "The authorization boundary held."
-        )
+        statement = "The log records zero successful sign-ins and zero granted administrative requests in scope."
+
+    scope = (
+        "Counts cover the case account and events linked to its sessions."
+        if account else
+        "Counts cover cited activity from the case origin. A shared address can represent several people."
+    )
+    if any(e["source"] == "simulated" for e in entries):
+        scope += " Counts include simulated activity."
 
     return {
         "verdict": verdict,
         "statement": statement,
-        "successful_auth": len(successful_auth),
-        "refused_requests": len(refused),
-        "privileged_access": len(privileged),
+        "scope": scope,
+        "successful_auth": successful_auth,
+        "refused_requests": refused,
+        "privileged_access": privileged,
     }
 
 
@@ -228,14 +186,36 @@ def build_report(incident_id: int) -> dict | None:
         return None
 
     alerts = incident_alerts(incident_id)
-    profile = _actor_profile(incident, alerts)
-    timeline = _timeline(incident, alerts, profile)
-    impact = _assess_impact(timeline)
+    detections = [
+        {
+            "id": a["id"],
+            "ts": a["ts"],
+            "rule_id": a["rule_id"],
+            "rule_name": a["rule_name"],
+            "category": a["category"],
+            "severity": a["severity"],
+            "summary": a["summary"],
+            "evidence": json.loads(a["evidence"]),
+            "mitre": json.loads(a["mitre"]),
+        }
+        for a in alerts
+    ]
+
+    cited = {seq for finding in detections for seq in finding["evidence"]}
+    key_type, _, key_value = incident["correlation_key"].partition(":")
+    account = key_value if key_type == "actor" else None
+    origins = sorted({a["src_ip"] for a in alerts if a["src_ip"]})
+    timeline = _timeline(incident, account, origins, cited)
+    attributed = [entry for entry in timeline if entry["attributed"]]
+    profile = _actor_profile(account, attributed)
+    impact = _assess_impact(attributed, account)
+    for entry in timeline:
+        del entry["session_ref"], entry["user_agent"]
     integrity = verify_chain()
 
     techniques, seen = [], set()
-    for alert in alerts:
-        for technique in json.loads(alert["mitre"]):
+    for finding in detections:
+        for technique in finding["mitre"]:
             if technique["id"] not in seen:
                 seen.add(technique["id"])
                 techniques.append(technique)
@@ -249,7 +229,9 @@ def build_report(incident_id: int) -> dict | None:
                 seen_actions.add(action)
                 actions.append({"rule_id": rule_id, "action": action})
 
-    simulated = sum(1 for e in timeline if e["source"] == "simulated")
+    cited_entries = [e for e in timeline if e["cited"]]
+    cited_sources = sorted({e["source"] for e in cited_entries})
+    simulated = sum(e["source"] == "simulated" for e in timeline)
 
     return {
         "report_id": f"IR-{incident_id:04d}",
@@ -271,31 +253,18 @@ def build_report(incident_id: int) -> dict | None:
         "integrity": integrity,
         "actor": profile,
         "impact": impact,
-        "detections": [
-            {
-                "id": a["id"],
-                "ts": a["ts"],
-                "rule_id": a["rule_id"],
-                "rule_name": a["rule_name"],
-                "category": a["category"],
-                "severity": a["severity"],
-                "summary": a["summary"],
-                "evidence": json.loads(a["evidence"]),
-                "mitre": json.loads(a["mitre"]),
-            }
-            for a in alerts
-        ],
+        "detections": detections,
         "timeline": timeline,
         "mitre": techniques,
         "recommended_actions": actions,
         "provenance": {
             "total_entries": len(timeline),
-            "cited_entries": sum(1 for e in timeline if e["cited"]),
+            "cited_entries": len(cited_entries),
+            "cited_sources": cited_sources,
+            "cited_source_label": source_label(",".join(cited_sources)),
             "simulated_entries": simulated,
-            "note": (
-                "Entries marked simulated were produced by the built-in scenario generator "
-                "for exercise purposes and are not records of real user activity."
-            ) if simulated else "All entries in this report describe live application activity.",
+            "locally_observed_entries": len(timeline) - simulated,
+            "note": "Simulated entries come from the scenario generator. Locally observed entries come from application requests.",
         },
     }
 
@@ -335,6 +304,8 @@ def to_markdown(report: dict) -> str:
     w("")
     w(f"Verdict: **{report['impact']['verdict']}**. {report['impact']['statement']}")
     w("")
+    w(report["impact"]["scope"])
+    w("")
     w(f"- Successful authentications: {report['impact']['successful_auth']}")
     w(f"- Refused requests: {report['impact']['refused_requests']}")
     w(f"- Privileged routes served: {report['impact']['privileged_access']}")
@@ -363,15 +334,16 @@ def to_markdown(report: dict) -> str:
 
     w("## Timeline")
     w("")
-    w("Entries marked ▸ are cited as evidence by a detection. Others are context.")
+    w("Entries marked ▸ are cited by a finding. The remaining entries provide context.")
     w("")
-    w("| Seq | Time | Actor | Origin | Event | Outcome | Request |")
-    w("|---|---|---|---|---|---|---|")
+    w("| Seq | Time | Actor | Origin | Event | Outcome | Request | Source | Scope |")
+    w("|---|---|---|---|---|---|---|---|---|")
     for e in report["timeline"]:
         mark = "▸ " if e["cited"] else ""
         request = f"{e['method'] or ''} {e['path'] or ''}".strip() or "—"
+        scope = "In scope" if e["attributed"] else "Context"
         w(f"| {mark}{e['seq']} | {e['ts']} | {e['actor']} | {e['src_ip'] or '—'} | "
-          f"{e['event_type']} | {e['outcome']} | {request} |")
+          f"{e['event_type']} | {e['outcome']} | {request} | {source_label(e['source'])} | {scope} |")
     w("")
 
     w("## Techniques observed")
@@ -395,11 +367,13 @@ def to_markdown(report: dict) -> str:
     w("## Provenance")
     w("")
     p = report["provenance"]
-    w(f"{p['cited_entries']} of {p['total_entries']} timeline entries are directly cited by a detection. "
+    w(f"{p['cited_entries']} of {p['total_entries']} timeline entries are cited by a finding. "
+      f"Cited evidence: **{p['cited_source_label']}**.")
+    w("")
+    w(f"Timeline: {p['simulated_entries']} simulated, {p['locally_observed_entries']} locally observed. "
       f"{p['note']}")
     w("")
-    w("Each entry above carries a SHA-256 digest committing to the entry before it. "
-      "Re-running the integrity check recomputes the chain from genesis and reports the exact "
-      "sequence number of any divergence.")
+    w("The integrity check recomputes the stored chain from genesis and reports its first mismatch. "
+      "An independently retained head is needed to detect a consistent rewrite or a missing tail.")
 
     return "\n".join(out)

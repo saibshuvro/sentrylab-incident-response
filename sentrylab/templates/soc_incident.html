@@ -55,6 +55,7 @@
 <h2>Impact</h2>
 <div class="panel">
   <div class="narrative" style="font-size:15.5px"><p style="margin-bottom:12px">{{ report.impact.statement }}</p></div>
+  <p class="dim tiny">{{ report.impact.scope }}</p>
   <dl class="kv">
     <dt>Verdict</dt><dd>{{ report.impact.verdict }}</dd>
     <dt>Successful sign-ins</dt><dd>{{ report.impact.successful_auth }}</dd>
@@ -75,6 +76,7 @@
 </div>
 
 <h2>Findings</h2>
+{% set available_seqs = report.timeline|map(attribute='seq')|list %}
 {% for d in report.detections %}
 <div class="finding sev-{{ d.severity }}">
   <div class="rule">{{ d.rule_id }} · {{ d.rule_name }}
@@ -82,7 +84,9 @@
   <div class="body">{{ d.summary }}</div>
   <div class="cites">
     {{ d.ts[11:19] }} · cites
-    {% for s in d.evidence[:12] %}#{{ s }}{{ ', ' if not loop.last }}{% endfor %}
+    {% for s in d.evidence[:12] -%}
+      {% if s in available_seqs %}<a href="#evidence-{{ s }}">#{{ s }}</a>{% else %}#{{ s }} (unavailable){% endif %}{{ ', ' if not loop.last }}
+    {%- endfor %}
     {% if d.evidence|length > 12 %} and {{ d.evidence|length - 12 }} more{% endif %}
     {% if d.mitre %} · {% for t in d.mitre %}{{ t.id }}{{ ', ' if not loop.last }}{% endfor %}{% endif %}
   </div>
@@ -91,22 +95,23 @@
 
 <h2>Timeline</h2>
 <p class="dim tiny" style="margin:0 0 10px;max-width:82ch">
-  Every record by this entity across the incident window, including activity no rule fired on.
-  Highlighted rows carrying <span class="cited-mark">▸</span> are cited as evidence by a finding
-  above; the rest is context, which is often where the useful detail lives.</p>
+  Highlighted rows carrying <span class="cited-mark">▸</span> are cited by a finding.
+  Other rows show nearby activity. The Scope column shows which entries inform the impact verdict.</p>
 <div class="panel tight"><div class="scroll-x">
 <table>
-  <thead><tr><th>Seq</th><th>Time</th><th>Actor</th><th>Origin</th><th>Event</th><th>Outcome</th><th>Request</th><th>Detail</th></tr></thead>
+  <thead><tr><th>Seq</th><th>Time</th><th>Actor</th><th>Origin</th><th>Event</th><th>Outcome</th><th>Request</th><th>Source</th><th>Scope</th><th>Detail</th></tr></thead>
   <tbody>
   {% for e in report.timeline %}
-  <tr class="{{ 'cited-row' if e.cited }}">
+  <tr id="evidence-{{ e.seq }}" class="{{ 'cited-row' if e.cited }}" tabindex="-1">
     <td class="num">{% if e.cited %}<span class="cited-mark">▸</span> {% endif %}{{ e.seq }}</td>
     <td class="num">{{ e.ts[11:19] }}</td>
-    <td class="code">{{ e.actor }}{% if e.source == 'simulated' %} <span class="badge tag-sim">sim</span>{% endif %}</td>
+    <td class="code">{{ e.actor }}</td>
     <td class="code faint">{{ e.src_ip or '—' }}</td>
     <td class="code">{{ e.event_type }}</td>
     <td><span class="badge out-{{ e.outcome }}">{{ e.outcome }}</span></td>
     <td class="code faint">{{ e.method or '' }} {{ e.path or '—' }}</td>
+    <td class="nw"><span class="badge {{ 'tag-sim' if e.source == 'simulated' }}">{{ e.source|source_label }}</span></td>
+    <td class="tiny">{{ 'In scope' if e.attributed else 'Context' }}</td>
     <td class="code faint tiny" style="max-width:280px">
       {% for k, v in e.details.items() %}{{ k }}={{ v }}{{ ' · ' if not loop.last }}{% endfor %}</td>
   </tr>
@@ -141,9 +146,9 @@
 <div class="panel">
   <p class="dim" style="margin:0;max-width:82ch">
     {{ report.provenance.cited_entries }} of {{ report.provenance.total_entries }} timeline entries are
-    cited directly by a finding. {{ report.provenance.note }}
-    Each entry carries a SHA-256 digest committing to the entry before it, so this report can be
-    independently checked against the log rather than taken on trust.</p>
+    cited by a finding. Cited evidence <strong>{{ report.provenance.cited_source_label }}</strong>.
+    The timeline contains {{ report.provenance.simulated_entries }} simulated and
+    {{ report.provenance.locally_observed_entries }} locally observed entries. {{ report.provenance.note }}</p>
   <p class="faint tiny" style="margin:12px 0 0">Report generated {{ report.generated_at }}</p>
 </div>
 {% endblock %}

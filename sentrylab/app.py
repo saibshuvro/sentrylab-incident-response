@@ -23,7 +23,7 @@ from flask import (
 
 import db as database
 import simulator
-from audit import chain_status_for_rows, head_hash, record, tamper_with_entry, verify_chain
+from audit import chain_status_for_rows, head_hash, record, source_label, tamper_with_entry, verify_chain
 from auth import (
     COOKIE_NAME, attempt_login, client_ip, create_session, load_session,
     login_required, require_role, revoke_session, user_agent,
@@ -32,10 +32,8 @@ from db import execute, now, query
 from detect import RULES, THRESHOLDS
 from forensics import build_report, to_markdown
 from incidents import (
-    get_incident, incident_alerts, list_incidents, save_notes, set_status, stats,
+    list_incident_evidence_sources, list_incidents, save_notes, set_status, stats,
 )
-
-BASE_DIR = Path(__file__).parent
 
 # Paths that do not exist but are worth logging a request for. Scanners walk
 # this kind of list; a legitimate user never types one.
@@ -73,7 +71,8 @@ def _safe_local_destination(value: str | None, fallback: str) -> str:
 
 def create_app(database_path: str | None = None) -> Flask:
     app = Flask(__name__, instance_relative_config=True)
-    Path(app.instance_path).mkdir(parents=True, exist_ok=True)
+    if not database_path:
+        Path(app.instance_path).mkdir(parents=True, exist_ok=True)
 
     app.config.from_mapping(
         SECRET_KEY=os.environ.get("SENTRYLAB_SECRET", secrets.token_hex(32)),
@@ -91,6 +90,7 @@ def create_app(database_path: str | None = None) -> Flask:
         SESSION_COOKIE_SECURE=_env_flag("SENTRYLAB_SECURE_COOKIES"),
     )
     database.register(app)
+    app.add_template_filter(source_label)
 
     @app.before_request
     def _before():
@@ -297,7 +297,14 @@ def register_routes(app: Flask) -> None:
     @app.route("/soc/alerts")
     @require_role("admin")
     def soc_alerts():
-        rows = query("SELECT * FROM alerts ORDER BY id DESC LIMIT 200")
+        rows = query(
+            """SELECT a.*, (
+                   SELECT GROUP_CONCAT(DISTINCT e.source)
+                   FROM json_each(a.evidence) citation
+                   JOIN audit_log e ON e.seq = citation.value
+               ) AS evidence_sources
+               FROM alerts a ORDER BY a.id DESC LIMIT 200"""
+        )
         return render_template("soc_alerts.html", alerts=rows,
                                parse=lambda s: json.loads(s or "[]"))
 
@@ -305,8 +312,10 @@ def register_routes(app: Flask) -> None:
     @require_role("admin")
     def soc_incidents():
         status = request.args.get("status") or None
-        return render_template("soc_incidents.html",
-                               incidents=list_incidents(status), status=status)
+        return render_template(
+            "soc_incidents.html", incidents=list_incidents(status), status=status,
+            evidence_sources=list_incident_evidence_sources(status),
+        )
 
     @app.route("/soc/incidents/<int:incident_id>")
     @require_role("admin")
@@ -383,8 +392,6 @@ def register_routes(app: Flask) -> None:
         return render_template(
             "soc_integrity.html",
             result=result or verify_chain(),
-            head=head_hash(),
-            total=query("SELECT COUNT(*) AS c FROM audit_log", one=True)["c"],
             sample=query("SELECT seq, ts, event_type, actor FROM audit_log "
                          "ORDER BY seq DESC LIMIT 15"),
         )

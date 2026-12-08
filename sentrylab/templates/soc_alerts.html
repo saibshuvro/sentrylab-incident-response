@@ -11,7 +11,7 @@
 {% if alerts %}
 <div class="panel tight"><div class="scroll-x">
 <table>
-  <thead><tr><th>Time</th><th>Rule</th><th>Severity</th><th>Entity</th><th>Finding</th><th>Evidence</th><th>Case</th></tr></thead>
+  <thead><tr><th>Time</th><th>Rule</th><th>Severity</th><th>Entity</th><th>Finding</th><th>Evidence</th><th>Source</th><th>Case</th></tr></thead>
   <tbody>
   {% for a in alerts %}
   <tr>
@@ -22,6 +22,7 @@
     <td class="dim" style="max-width:420px">{{ a['summary'] }}</td>
     <td class="num faint">{% for s in parse(a['evidence'])[:6] %}#{{ s }} {% endfor %}
       {% if parse(a['evidence'])|length > 6 %}+{{ parse(a['evidence'])|length - 6 }}{% endif %}</td>
+    <td class="nw"><span class="badge">{{ a['evidence_sources']|source_label }}</span></td>
     <td class="num nw">{% if a['incident_id'] %}<a href="{{ url_for('soc_incident', incident_id=a['incident_id']) }}">IR-{{ '%04d' % a['incident_id'] }}</a>{% else %}—{% endif %}</td>
   </tr>
   {% endfor %}

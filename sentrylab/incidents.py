@@ -11,8 +11,6 @@ would scatter that story across three tickets and lose the sequence, which is
 exactly the thing an investigator needs.
 """
 
-import json
-
 from db import execute, now, query, shift
 from detect import SEVERITY_ORDER
 
@@ -85,20 +83,29 @@ def list_incidents(status: str | None = None):
     return query(sql, params)
 
 
+def list_incident_evidence_sources(status: str | None = None):
+    """Get cited sources for the incident list without loading individual reports."""
+    return {
+        row["id"]: row["evidence_sources"]
+        for row in query(
+            """SELECT i.id, GROUP_CONCAT(DISTINCT e.source) AS evidence_sources
+               FROM incidents i
+               JOIN alerts a ON a.incident_id = i.id
+               JOIN json_each(a.evidence) citation
+               JOIN audit_log e ON e.seq = citation.value
+               WHERE (? IS NULL OR i.status = ?)
+               GROUP BY i.id""",
+            (status, status),
+        )
+    }
+
+
 def get_incident(incident_id: int):
     return query("SELECT * FROM incidents WHERE id = ?", (incident_id,), one=True)
 
 
 def incident_alerts(incident_id: int):
     return query("SELECT * FROM alerts WHERE incident_id = ? ORDER BY id ASC", (incident_id,))
-
-
-def evidence_seqs(incident_id: int) -> list:
-    """Every audit entry cited by any alert in this incident."""
-    seqs = set()
-    for alert in incident_alerts(incident_id):
-        seqs.update(json.loads(alert["evidence"]))
-    return sorted(seqs)
 
 
 def set_status(incident_id: int, status: str) -> None:

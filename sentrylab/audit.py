@@ -4,29 +4,31 @@ Every entry commits to the entry before it:
 
     entry_hash = SHA256( prev_hash || canonical_json(entry_fields) )
 
-The first entry chains from GENESIS_HASH (64 zeroes). Because each digest
-covers its predecessor, editing or deleting any historical row invalidates
-every digest after it. Verification walks the chain forward and reports the
-exact sequence number where the recomputed digest stops matching the stored
-one, which is what turns "someone changed the logs" from a suspicion into a
-provable fact with a location.
+The first entry chains from GENESIS_HASH (64 zeroes). Verification walks the
+stored chain forward and reports the first content or link mismatch. SQLite
+serializes appends so concurrent callers read the correct predecessor.
 
-This is deliberately a single-writer, append-only design. It detects tampering;
-it does not prevent it. Preventing it needs an append-only medium or an
-external notary (e.g. periodically publishing the head digest somewhere the
-application cannot reach). The head digest is exposed on the integrity page so
-that anchoring step is easy to bolt on.
+Verification establishes internal consistency. Detecting a consistent rewrite
+or removal of the tail requires an independently retained head digest.
 """
 
 import hashlib
 import json
 
-from db import execute, get_db, now, query
+from db import get_db, now, query
 
 GENESIS_HASH = "0" * 64
+SOURCE_LABELS = {"live": "Locally observed", "simulated": "Simulated"}
 
-# Fields covered by the digest. Order is fixed; adding a field here changes
-# every future digest but leaves historical entries verifiable.
+
+def source_label(sources: str | None) -> str:
+    """Label a source or a comma-separated set of cited sources."""
+    if not sources:
+        return "Unavailable"
+    return SOURCE_LABELS.get(sources, "Mixed")
+
+# Fields covered by the digest. Changing them requires versioning the hash
+# format to keep historical rows verifiable.
 SIGNED_FIELDS = (
     "ts",
     "actor",
@@ -94,15 +96,21 @@ def record(
         "source": source,
     }
 
-    prev = head_hash()
-    entry["prev_hash"] = prev
-    entry["entry_hash"] = compute_hash(prev, entry)
+    db = get_db()
+    db.execute("BEGIN IMMEDIATE")
+    with db:
+        prev = head_hash()
+        entry["prev_hash"] = prev
+        entry["entry_hash"] = compute_hash(prev, entry)
 
-    columns = ", ".join(entry.keys())
-    placeholders = ", ".join("?" for _ in entry)
-    seq = execute(f"INSERT INTO audit_log ({columns}) VALUES ({placeholders})", tuple(entry.values()))
-
-    row = query("SELECT * FROM audit_log WHERE seq = ?", (seq,), one=True)
+        columns = ", ".join(entry)
+        placeholders = ", ".join("?" for _ in entry)
+        cursor = db.execute(
+            f"INSERT INTO audit_log ({columns}) VALUES ({placeholders})", tuple(entry.values())
+        )
+        seq = cursor.lastrowid
+        cursor.close()
+        row = query("SELECT * FROM audit_log WHERE seq = ?", (seq,), one=True)
 
     if run_detection:
         # Imported lazily: detect.py reads from audit_log, so a module-level
@@ -129,7 +137,7 @@ def verify_chain(limit: int | None = None) -> dict:
             return {
                 "intact": False,
                 "checked": len(rows),
-                "head": head_hash(),
+                "head": rows[-1]["entry_hash"],
                 "broken_at": row["seq"],
                 "reason": "link mismatch",
                 "detail": (
@@ -146,7 +154,7 @@ def verify_chain(limit: int | None = None) -> dict:
             return {
                 "intact": False,
                 "checked": len(rows),
-                "head": head_hash(),
+                "head": rows[-1]["entry_hash"],
                 "broken_at": row["seq"],
                 "reason": "content mismatch",
                 "detail": (

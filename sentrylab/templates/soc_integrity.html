@@ -4,9 +4,8 @@
 <div class="page-head">
   <div class="eyebrow">Security operations</div>
   <h1>Evidence integrity</h1>
-  <p class="lede">Verification recomputes every digest from genesis forward. Because each entry
-  commits to its predecessor, a single altered field invalidates everything after it — and the
-  check reports the exact sequence number where the recomputation first diverges.</p>
+  <p class="lede">Verification recomputes the stored hash chain from genesis and reports the
+  first content or link mismatch.</p>
 </div>
 
 <div class="attest {{ '' if result.intact else 'failed' }}">
@@ -19,15 +18,13 @@
   <form method="post"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <input type="hidden" name="action" value="verify">
     <button class="btn" type="submit">Verify chain now</button></form>
-  <span class="faint tiny">{{ total }} entries in scope</span>
+  <span class="faint tiny">{{ result.checked }} entries in the snapshot</span>
 </div>
 
 <h2>Demonstrate tamper detection</h2>
 <div class="panel">
-  <p class="dim" style="max-width:82ch">This writes directly to a stored row and deliberately does
-  not refresh its digest — exactly what an attacker with database access would do to hide their
-  tracks. Run it, then verify again and watch the chain sever at that sequence number, both here
-  and on the audit log's spine.</p>
+  <p class="dim" style="max-width:82ch">Use a disposable database. This action edits a stored row
+  while preserving its original digest. Verify again to locate the mismatch.</p>
   <form method="post" class="toolbar" style="margin-top:14px">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <input type="hidden" name="action" value="tamper">
@@ -37,9 +34,7 @@
       </select></div>
     <button class="btn danger" type="submit">Alter this entry</button>
   </form>
-  <p class="faint tiny" style="margin-top:12px;max-width:82ch">Detection, not prevention. The chain
-  proves the record changed and says where; it cannot stop the write. Preventing it needs
-  append-only storage or an external notary holding the head digest — which is why the head is
-  exposed here rather than buried.</p>
+  <p class="faint tiny" style="margin-top:12px;max-width:82ch">The verifier checks internal consistency.
+  Detecting a consistent rewrite or removal of the tail requires an independently retained head digest.</p>
 </div>
 {% endblock %}

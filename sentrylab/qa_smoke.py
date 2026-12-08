@@ -9,12 +9,18 @@ client, so it can run in CI or before a demo.
 Exit code is 0 when everything passes, 1 otherwise.
 """
 
-import json
-import os
 import sys
-import tempfile
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from sqlite3 import IntegrityError
+from tempfile import TemporaryDirectory
+from threading import Barrier
 
-from app import create_app, bootstrap
+from app import bootstrap, create_app
+from audit import record, tamper_with_entry, verify_chain
+from db import execute, query
+from seed import ACCOUNTS
+from simulator import SCENARIOS, run
 
 RESULTS = []
 
@@ -42,14 +48,130 @@ def csrf_post(client, path: str, data=None, headers=None, **kwargs):
     return client.post(path, data=payload, headers=headers, **kwargs)
 
 
-def main() -> int:
-    handle, path = tempfile.mkstemp(suffix=".db")
-    os.close(handle)
-    os.unlink(path)
+def check_concurrent_appends(app):
+    section("Concurrent audit appends")
+    actor_batches = [tuple(f"qa-{worker}-{n}" for n in range(12)) for worker in range(8)]
+    ready = Barrier(len(actor_batches))
 
-    app = create_app(path)
-    bootstrap(app)
+    def append_batch(actors):
+        with app.app_context():
+            ready.wait(timeout=10)
+            return [record("qa.concurrent", actor=actor, source="simulated", run_detection=False)["seq"]
+                    for actor in actors]
 
+    with app.app_context():
+        initial = record("qa.initial", source="simulated", run_detection=False)["seq"]
+
+    with ThreadPoolExecutor(max_workers=len(actor_batches)) as executor:
+        results = list(executor.map(append_batch, actor_batches))
+
+    expected = sorted(actor for batch in actor_batches for actor in batch)
+    with app.app_context():
+        rows = query("SELECT seq, actor FROM audit_log WHERE event_type = 'qa.concurrent' ORDER BY actor")
+        check("all concurrent writes are stored exactly once and return their persisted sequences",
+              [r["actor"] for r in rows] == expected
+              and {r["seq"] for r in rows} == {seq for batch in results for seq in batch})
+        result = verify_chain()
+        check("the complete chain verifies after overlapping writes",
+              result["intact"] and result["checked"] == len(expected) + 1)
+        try:
+            record("qa.invalid", outcome="invalid", run_detection=False)
+        except IntegrityError:
+            check("failed audit insert rolls back cleanly", verify_chain() == result)
+        else:
+            check("failed audit insert rolls back cleanly", False)
+        record("qa.after_failure", run_detection=False)
+        result = verify_chain()
+        check("append succeeds after a rollback", result["intact"] and result["checked"] == len(expected) + 2)
+        tamper_with_entry(initial)
+        broken = verify_chain()
+        check("verification locates the altered entry",
+              not broken["intact"] and broken["broken_at"] == initial and broken["reason"] == "content mismatch")
+
+
+def check_report_provenance(app):
+    section("Forensic reporting and provenance")
+    admin = app.test_client()
+    user = app.test_client()
+    seeds = {a["role"]: a for a in ACCOUNTS}
+    check("admin can sign in to the scenario console",
+          csrf_post(admin, "/login", data={k: seeds["admin"][k] for k in ("username", "password")}).status_code == 302)
+    check("console can generate the administrative sweep",
+          csrf_post(admin, "/soc/simulator", data={"scenario": "admin_sweep"}).status_code == 302)
+    with app.app_context():
+        case = query("SELECT id FROM incidents WHERE correlation_key = 'actor:jdoe'", one=True)
+    check("the synthetic scenario created an account case", case is not None)
+    if case is None:
+        return
+
+    case_path = f"/soc/incidents/{case['id']}"
+    response = admin.get(case_path + "/report.json")
+    report = response.get_json()
+    check("JSON report downloads", response.status_code == 200 and report is not None)
+    if report is None:
+        return
+
+    cited = {e["seq"] for e in report["timeline"] if e["cited"]}
+    findings = {seq for d in report["detections"] for seq in d["evidence"]}
+    provenance = report["provenance"]
+    check("scenario finds the expected rules and cites exactly the matching evidence rows",
+          {d["rule_id"] for d in report["detections"]} == {"PRIV-001", "PRIV-002"} and len(cited) == 5
+          and cited == findings and all(e["source"] == "simulated" for e in report["timeline"]))
+    check("synthetic case reports simulated evidence and uncited context",
+          provenance["cited_sources"] == ["simulated"] and provenance["simulated_entries"] == 8
+          and provenance["locally_observed_entries"] == 0 and provenance["cited_entries"] == len(cited))
+    check("report has a summary, ATT&CK techniques, and recommendations",
+          len(report["summary"]) > 100 and report["mitre"] and report["recommended_actions"])
+    check("synthetic case records zero privileged grants and verifies clean",
+          report["impact"]["privileged_access"] == 0 and report["integrity"]["intact"])
+    markdown = admin.get(case_path + "/report.md")
+    lines = markdown.get_data(as_text=True).splitlines()
+    check("Markdown downloads with matching sources and evidence citations",
+          markdown.status_code == 200 and "Cited evidence: **Simulated**." in " ".join(lines)
+          and sum("| Simulated |" in line for line in lines) == provenance["simulated_entries"]
+          and {int(line.split("|")[1].strip().removeprefix("▸ ")) for line in lines if line.startswith("| ▸ ")} == cited)
+    page = admin.get(case_path).get_data(as_text=True)
+    check("finding citations link to their simulated timeline rows",
+          all(f'href="#evidence-{seq}"' in page and f'id="evidence-{seq}"' in page for seq in cited))
+    check("Alerts and Incidents display the synthetic evidence source",
+          all(b">Simulated</span>" in admin.get(path).data for path in ("/soc/alerts", "/soc/incidents")))
+
+    standard = seeds["user"]
+    csrf_post(user, "/login", data={k: standard[k] for k in ("username", "password")})
+    check("administrator access and standard-user denial come from the same local address",
+          admin.get("/admin").status_code == 200 and user.get("/admin").status_code == 403)
+    mixed = admin.get(case_path + "/report.json").get_json()
+    check("authorized administrator activity stays visible as context without affecting case impact",
+          any(e["actor"] == "admin" and e["src_ip"] == "127.0.0.1" and e["path"] == "/admin"
+              and e["event_type"] == "access.granted" and not e["attributed"] for e in mixed["timeline"])
+          and mixed["actor"]["accounts"] == ["jdoe"]
+          and mixed["impact"]["successful_auth"] == 1 and mixed["impact"]["privileged_access"] == 0
+          and mixed["impact"]["verdict"] == "partial")
+    mixed_md = admin.get(case_path + "/report.md").get_data(as_text=True).splitlines()
+    md_simulated = sum("| Simulated |" in line for line in mixed_md)
+    md_observed = sum("| Locally observed |" in line for line in mixed_md)
+    # Each export request records its own authorization. Compare cited sources
+    # and verify the context counts against the rows in each snapshot.
+    check("mixed cited evidence is labeled in both exports and both lists",
+          mixed["provenance"]["cited_sources"] == ["live", "simulated"]
+          and mixed["provenance"]["cited_source_label"] == "Mixed"
+          and "Cited evidence: **Mixed**." in " ".join(mixed_md)
+          and md_simulated == mixed["provenance"]["simulated_entries"]
+          and mixed["provenance"]["locally_observed_entries"] > 0 and md_observed > 0
+          and f"Timeline: {md_simulated} simulated, {md_observed} locally observed." in " ".join(mixed_md)
+          and all(b">Mixed</span>" in admin.get(path).data for path in ("/soc/alerts", "/soc/incidents?status=open")))
+
+    with app.app_context():
+        changed_seq = min(cited)
+        tamper_with_entry(changed_seq)
+    failed = admin.get(case_path + "/report.json").get_json()
+    failed_md = admin.get(case_path + "/report.md").get_data(as_text=True)
+    check("both export formats carry the broken entry number after deliberate tampering",
+          not failed["integrity"]["intact"] and failed["integrity"]["broken_at"] == changed_seq
+          and f"FAILED — chain breaks at entry #{changed_seq}" in failed_md)
+
+
+def check_web_app(app):
     user_headers = {"X-Forwarded-For": "10.20.4.15", "User-Agent": "Mozilla/5.0 Chrome/126"}
     admin_headers = {"X-Forwarded-For": "10.20.4.9", "User-Agent": "Mozilla/5.0 Chrome/126"}
 
@@ -86,7 +208,6 @@ def main() -> int:
     check("lockout blocks even a correct password", b"temporarily locked" in r.data)
 
     with app.app_context():
-        from db import execute, query
         check("AUTH-001 fired on the failure burst",
               query("SELECT 1 FROM alerts WHERE rule_id='AUTH-001'", one=True) is not None)
         check("lockout event recorded",
@@ -120,16 +241,14 @@ def main() -> int:
     # -- detection ------------------------------------------------------------
     section("Detection rules")
     with app.app_context():
-        from db import query
         fired = {r["rule_id"] for r in query("SELECT DISTINCT rule_id FROM alerts")}
         check("PRIV-001 fired on refusals", "PRIV-001" in fired)
         check("PRIV-002 escalated to critical",
               query("SELECT 1 FROM alerts WHERE rule_id='PRIV-002' AND severity='critical'",
                     one=True) is not None)
 
-        import simulator
-        for key in simulator.SCENARIOS:
-            outcome = simulator.run(key)
+        for key in SCENARIOS:
+            outcome = run(key)
             check(f"scenario '{key}' produced alerts", outcome["alerts"] > 0)
 
         fired = {r["rule_id"] for r in query("SELECT DISTINCT rule_id FROM alerts")}
@@ -141,48 +260,6 @@ def main() -> int:
 
         check("simulated entries are labelled",
               query("SELECT 1 FROM audit_log WHERE source='simulated'", one=True) is not None)
-
-    # -- evidence integrity ---------------------------------------------------
-    section("Evidence integrity")
-    with app.app_context():
-        from audit import tamper_with_entry, verify_chain
-        result = verify_chain()
-        check("chain verifies clean before tampering", result["intact"])
-        check("verification covers every entry", result["checked"] > 0)
-
-        tamper_with_entry(9)
-        broken = verify_chain()
-        check("tampering is detected", broken["intact"] is False)
-        check("break is located at the altered entry", broken["broken_at"] == 9)
-        check("break reason is reported", broken["reason"] == "content mismatch")
-
-    # -- reporting ------------------------------------------------------------
-    section("Forensic reporting")
-    with app.app_context():
-        from forensics import build_report, to_markdown
-        report = build_report(1)
-        check("report builds", report is not None)
-        check("report has a summary", len(report["summary"]) > 100)
-        check("report cites evidence entries", report["provenance"]["cited_entries"] > 0)
-        check("timeline includes context beyond citations",
-              report["provenance"]["total_entries"] >= report["provenance"]["cited_entries"])
-        check("impact verdict present",
-              report["impact"]["verdict"] in ("confirmed", "partial", "contained"))
-        check("MITRE techniques mapped", len(report["mitre"]) > 0)
-        check("remediation steps present", len(report["recommended_actions"]) > 0)
-        check("integrity failure surfaces in the report",
-              report["integrity"]["intact"] is False)
-        check("simulated data flagged in provenance",
-              "simulated" in report["provenance"]["note"].lower()
-              or report["provenance"]["simulated_entries"] >= 0)
-
-        markdown = to_markdown(report)
-        check("markdown export is substantial", len(markdown) > 1500)
-        check("markdown carries the integrity verdict", "Evidence integrity" in markdown)
-        check("json export serialises", len(json.dumps(report)) > 2000)
-
-    check("markdown downloads", admin.get("/soc/incidents/1/report.md").status_code == 200)
-    check("json downloads", admin.get("/soc/incidents/1/report.json").status_code == 200)
 
     # -- web hardening --------------------------------------------------------
     section("Web hardening")
@@ -221,12 +298,10 @@ def main() -> int:
     section("Miscellaneous")
     check("404 page renders", admin.get("/definitely-not-a-route").status_code == 404)
     with app.app_context():
-        from db import query
         before = query("SELECT COUNT(*) c FROM audit_log WHERE event_type='recon.sensitive_path'",
                        one=True)["c"]
     anon.get("/.env")
     with app.app_context():
-        from db import query
         after = query("SELECT COUNT(*) c FROM audit_log WHERE event_type='recon.sensitive_path'",
                       one=True)["c"]
     check("sensitive 404 path is logged as reconnaissance", after > before)
@@ -235,8 +310,16 @@ def main() -> int:
     check("logout redirects", r.status_code == 302)
     check("session is dead after logout", admin.get("/soc").status_code == 302)
 
-    if os.path.exists(path):
-        os.unlink(path)
+
+
+def main() -> int:
+    RESULTS.clear()
+    with TemporaryDirectory(prefix="sentrylab-qa-") as directory:
+        for name, checks in (("web", check_web_app), ("audit", check_concurrent_appends),
+                             ("report", check_report_provenance)):
+            app = create_app(str(Path(directory) / f"{name}.db"))
+            bootstrap(app)
+            checks(app)
 
     failed = [label for label, ok in RESULTS if not ok]
     print("\n" + "=" * 60)

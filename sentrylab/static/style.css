@@ -534,6 +534,8 @@ label {
 .kv dd { margin: 0; font-family: var(--mono); font-size: 12.5px; overflow-wrap: anywhere; }
 
 .cited-row { background: var(--brass-wash); }
+tr[id^="evidence-"] { scroll-margin-top: 1rem; }
+tr[id^="evidence-"]:target { outline: 2px solid var(--brass); outline-offset: -2px; }
 .cited-mark { color: var(--brass); font-weight: 700; }
 
 .checklist { list-style: none; padding: 0; margin: 0; max-width: 88ch; }
